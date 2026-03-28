@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tracker</title>
+<style>
+  :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;color:#111}
+  body{margin:0;padding:20px;background:#f6f7fb}
+  header{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  h1{margin:0;font-size:1.25rem}
+  .controls{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+  input,select,button,textarea{font:inherit;padding:8px;border-radius:6px;border:1px solid #cfd6e7;background:white}
+  button{cursor:pointer}
+  .main{display:grid;grid-template-columns:1fr 360px;gap:16px;margin-top:16px}
+  @media(max-width:840px){.main{grid-template-columns:1fr}}
+  .card{background:white;border-radius:8px;padding:12px;box-shadow:0 1px 6px rgba(16,24,40,0.06)}
+  .list{display:grid;gap:8px}
+  .item{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:8px;border:1px solid #eef2fb;border-radius:6px}
+  .meta{font-size:0.85rem;color:#586070}
+  .progress{height:10px;background:#eef3ff;border-radius:6px;overflow:hidden;width:160px;margin-left:8px}
+  .progress > i{display:block;height:100%;background:linear-gradient(90deg,#4f46e5,#06b6d4)}
+  .actions{display:flex;gap:6px}
+  .small{font-size:0.85rem;padding:6px 8px}
+  label{display:block;font-size:0.85rem;color:#374151;margin-bottom:6px}
+  .form-row{display:flex;gap:8px;align-items:center}
+  .note{font-size:0.9rem;color:#374151;margin-top:8px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>Simple Tracker</h1>
+  <div class="controls">
+    <input id="search" placeholder="Search items..." />
+    <select id="sort">
+      <option value="updated">Sort: Most recently updated</option>
+      <option value="created">Sort: Newest</option>
+      <option value="alpha">Sort: A → Z</option>
+      <option value="progress">Sort: Highest progress</option>
+    </select>
+    <button id="clearAll" class="small">Clear All</button>
+  </div>
+</header>
+
+<div class="main">
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>Create / Edit</strong>
+      <div class="meta" id="editingStatus">Not editing</div>
+    </div>
+
+    <div style="margin-top:10px">
+      <label>Title</label>
+      <input id="title" placeholder="e.g., Learn Spanish" />
+    </div>
+    <div style="margin-top:10px">
+      <label>Notes</label>
+      <textarea id="notes" rows="3" placeholder="Optional details..."></textarea>
+    </div>
+
+    <div style="margin-top:10px" class="form-row">
+      <div style="flex:1">
+        <label>Target (optional)</label>
+        <input id="target" placeholder="e.g., 100 pages / 30 days" />
+      </div>
+      <div style="width:120px">
+        <label>Progress (%)</label>
+        <input id="progress" type="number" min="0" max="100" value="0" />
+      </div>
+    </div>
+
+    <div style="margin-top:12px;display:flex;gap:8px">
+      <button id="save" class="small">Save</button>
+      <button id="updateProgress" class="small">Quick +10%</button>
+      <button id="cancel" class="small">Clear</button>
+    </div>
+
+    <div class="note" id="help">Tip: Use "Quick +10%" to increment progress fast. Items are stored in your browser.</div>
+  </section>
+
+  <aside>
+    <div class="card" style="margin-bottom:12px">
+      <strong>Filters</strong>
+      <div style="margin-top:8px;display:flex;gap:8px">
+        <select id="filter">
+          <option value="all">All</option>
+          <option value="active">Progress &lt; 100%</option>
+          <option value="done">Completed</option>
+        </select>
+        <button id="newItem" class="small">New Item</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>Items</strong>
+      <div id="list" class="list" style="margin-top:8px"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const KEY = 'simple-tracker-v1';
+  const el = id => document.getElementById(id);
+
+  function nowISO(){ return new Date().toISOString(); }
+  function uid(){ return 'i'+Math.random().toString(36).slice(2,9); }
+
+  let state = {items: [], editing: null, q:'', sort:'updated', filter:'all'};
+
+  function load(){
+    try{
+      const raw = localStorage.getItem(KEY);
+      if(raw) state = JSON.parse(raw);
+      else state = {items:[], editing:null, q:'', sort:'updated', filter:'all'};
+    }catch(e){ state = {items:[], editing:null, q:'', sort:'updated', filter:'all'}; }
+    render();
+  }
+  function saveState(){ localStorage.setItem(KEY, JSON.stringify(state)); }
+
+  function createItem(data){
+    const item = {
+      id: uid(),
+      title: data.title||'Untitled',
+      notes: data.notes||'',
+      target: data.target||'',
+      progress: Number(data.progress||0),
+      createdAt: nowISO(),
+      updatedAt: nowISO()
+    };
+    state.items.push(item);
+    state.editing = null;
+    saveState();
+    render();
+  }
+
+  function updateItem(id, data){
+    const it = state.items.find(i=>i.id===id);
+    if(!it) return;
+    Object.assign(it, data, {updatedAt: nowISO()});
+    state.editing = null;
+    saveState();
+    render();
+  }
+
+  function removeItem(id){
+    state.items = state.items.filter(i=>i.id!==id);
+    saveState();
+    render();
+  }
+
+  function setProgress(id, delta){
+    const it = state.items.find(i=>i.id===id);
+    if(!it) return;
+    it.progress = Math.min(100, Math.max(0, Math.round((it.progress+delta)*100)/100));
+    it.updatedAt = nowISO();
+    saveState(); render();
+  }
+
+  function renderList(){
+    const container = el('list');
+    container.innerHTML = '';
+    const q = el('search').value.trim().toLowerCase();
+    const filter = el('filter').value;
+    const sort = el('sort').value;
+
+    let items = state.items.slice();
+
+    if(q) items = items.filter(i => (i.title+' '+i.notes+' '+i.target).toLowerCase().includes(q));
+    if(filter === 'active') items = items.filter(i=>i.progress < 100);
+    if(filter === 'done') items = items.filter(i=>i.progress >= 100);
+
+    if(sort === 'updated') items.sort((a,b)=> b.updatedAt.localeCompare(a.updatedAt));
+    else if(sort === 'created') items.sort((a,b)=> b.createdAt.localeCompare(a.createdAt));
+    else if(sort === 'alpha') items.sort((a,b)=> a.title.localeCompare(b.title));
+    else if(sort === 'progress') items.sort((a,b)=> b.progress - a.progress);
+
+    if(items.length === 0){
+      container.innerHTML = '<div class="meta">No items</div>';
+      return;
+    }
+
+    for(const item of items){
+      const d = document.createElement('div'); d.className = 'item';
+      const left = document.createElement('div'); left.style.flex='1';
+      const title = document.createElement('div'); title.innerHTML = `<strong>${escapeHTML(item.title)}</strong>`;
+      const meta = document.createElement('div'); meta.className='meta';
+      meta.textContent = `Last: ${new Date(item.updatedAt).toLocaleString()} • ${item.target || '—'}`;
+      left.appendChild(title); left.appendChild(meta);
+
+      const mid = document.createElement('div'); mid.style.display='flex';mid.style.alignItems='center';
+      const pWrap = document.createElement('div'); pWrap.className='progress';
+      const pBar = document.createElement('i'); pBar.style.width = Math.max(4, item.progress)+'%';
+      pWrap.appendChild(pBar);
+      const pText = document.createElement('div'); pText.style.fontSize='0.9rem'; pText.style.marginLeft='8px';
+      pText.textContent = item.progress + '%';
+      mid.appendChild(pWrap); mid.appendChild(pText);
+
+      const actions = document.createElement('div'); actions.className='actions';
+      const btnEdit = document.createElement('button'); btnEdit.textContent='Edit'; btnEdit.className='small';
+      btnEdit.onclick = ()=> startEdit(item.id);
+      const btnInc = document.createElement('button'); btnInc.textContent='+10%'; btnInc.className='small';
+      btnInc.onclick = ()=> setProgress(item.id, 10);
+      const btnDec = document.createElement('button'); btnDec.textContent='-10%'; btnDec.className='small';
+      btnDec.onclick = ()=> setProgress(item.id, -10);
+      const btnDel = document.createElement('button'); btnDel.textContent='Delete'; btnDel.className='small';
+      btnDel.onclick = ()=> { if(confirm('Delete this item?')) removeItem(item.id); };
+      actions.append(btnEdit, btnInc, btnDec, btnDel);
+
+      d.appendChild(left);
+      const right = document.createElement('div'); right.style.display='flex'; right.style.alignItems='center'; right.style.gap='12px';
+      right.appendChild(mid); right.appendChild(actions);
+      d.appendChild(right);
+
+      container.appendChild(d);
+    }
+  }
+
+  function escapeHTML(s){ return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+  function render(){
+    el('editingStatus').textContent = state.editing ? 'Editing' : 'Not editing';
+    el('search').value = state.q || '';
+    el('sort').value = state.sort || 'updated';
+    el('filter').value = state.filter || 'all';
+
+    if(state.editing){
+      const it = state.items.find(i=>i.id===state.editing);
+      el('title').value = it.title; el('notes').value = it.notes; el('target').value = it.target; el('progress').value = it.progress;
+    } else {
+      el('title').value=''; el('notes').value=''; el('target').value=''; el('progress').value=0;
+    }
+
+    renderList();
+  }
+
+  // actions
+  el('save').addEventListener('click', ()=>{
+    const data = {title: el('title').value.trim(), notes: el('notes').value.trim(), target: el('target').value.trim(), progress: Number(el('progress').value||0)};
+    if(!data.title) { alert('Title required'); return; }
+    if(state.editing) updateItem(state.editing, data); else createItem(data);
+  });
+
+  el('newItem').addEventListener('click', ()=>{ state.editing = null; render(); window.scrollTo({top:0,behavior:'smooth'}); });
+
+  el('cancel').addEventListener('click', ()=>{ state.editing = null; render(); });
+
+  el('updateProgress').addEventListener('click', ()=>{
+    if(state.editing){ setProgress(state.editing, 10); return; }
+    const list = state.items;
+    if(list.length) setProgress(list[0].id, 10);
+  });
+
+  el('search').addEventListener('input', (e)=>{ state.q = e.target.value; renderList(); saveState(); });
+
+  el('filter').addEventListener('change', (e)=>{ state.filter = e.target.value; renderList(); saveState(); });
+  el('sort').addEventListener('change', (e)=>{ state.sort = e.target.value; renderList(); saveState(); });
+
+  el('clearAll').addEventListener('click', ()=>{
+    if(confirm('Clear all items?')){ state.items=[]; state.editing=null; saveState(); render(); }
+  });
+
+  function startEdit(id){
+    state.editing = id;
+    const it = state.items.find(i=>i.id===id);
+    if(it){ render(); window.scrollTo({top:0,behavior:'smooth'}); }
+  }
+
+  // expose startEdit for use in list buttons
+  window.startEdit = startEdit;
+
+  // initial load
+  load();
+
+  // seed example if empty
+  if(state.items.length===0){
+    createItem({title:'Read 30 pages',notes:'Daily reading habit',target:'30 pages',progress:20});
+    createItem({title:'Run 10k',notes:'Training plan',target:'10 km',progress:0});
+  }
+})();
+</script>
+</body>
+</html>
